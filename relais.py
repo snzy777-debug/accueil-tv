@@ -664,6 +664,17 @@ def liste(q, k, motif, maxi):
     return l
 
 
+def assembler():
+    """Réunit les modules de l'accueil, dans l'ordre de leur numéro, dans une seule fonction privée."""
+    d = os.path.join(ICI, 'accueil')
+    t = '// Accueil TV. Assemblé à partir des modules du dossier « accueil » : ne pas modifier ici.\n(function () {\n'
+    for f in sorted(os.listdir(d)):
+        if f.endswith('.js'):
+            with open(os.path.join(d, f), encoding='utf-8') as g:
+                t += '\n  // ===== %s =====\n%s' % (f[3:-3], g.read())
+    return t + '})();\n'
+
+
 DOSSIER = os.path.abspath(sys.argv[2]) if len(sys.argv) > 2 and os.path.isdir(sys.argv[2]) else ICI  # essai d'une autre version
 
 
@@ -701,6 +712,13 @@ class H(SimpleHTTPRequestHandler):
         q = {k: v[0] for k, v in urllib.parse.parse_qs(u.query).items()}
         if u.path.startswith(('/cache', '/relais.py', '/__pycache__')):
             return self.send_error(404)
+        if u.path == '/app.js' and not os.path.exists(os.path.join(DOSSIER, 'app.js')):  # les modules du dossier « accueil » ne font qu'un
+            b = assembler().encode()
+            self.send_response(200)
+            self.send_header('Content-Type', 'text/javascript; charset=utf-8')
+            self.send_header('Content-Length', str(len(b)))
+            self.end_headers()
+            return self.wfile.write(b)
         if not u.path.startswith('/api/'):
             return super().do_GET()
         try:
@@ -796,6 +814,25 @@ if __name__ == '__main__':
         vides = [n for n, b in d['blocs'].items() if not b or n == 'musique' and not b[0]]
         print('Blocs vides :', vides or 'aucun')
         sys.exit(1 if len(d['erreurs']) > 5 else 0)
+    elif '--extraits' in sys.argv:  # sur GitHub, toutes les 4 h : liens des bandes-annonces Netflix
+        FICHIER, sortie = sys.argv[sys.argv.index('--extraits') + 1:][:2]
+        b = charger(FICHIER, {}).get('blocs', {})
+        ids = sorted({x['lien'] for n in ('nf_films', 'nf_series', 'ba_netflix') for x in b.get(n, []) if x.get('lien')})
+        extraits.clear()
+
+        def lien(n):
+            for essai in range(2):
+                try:
+                    return fiche_netflix(n)
+                except Exception as e:
+                    print('  extrait', n, repr(e)[:80])
+                    time.sleep(3)
+        with ThreadPoolExecutor(4) as p:
+            list(p.map(lien, ids))
+        print('%d liens sur %d titres' % (len(extraits), len(ids)))
+        if len(extraits) < len(ids) / 3:
+            sys.exit(1)
+        ecrire(sortie, {str(k): list(v) for k, v in extraits.items()})
     elif '--une-fois' in sys.argv:
         construire(CHAINES)
     else:

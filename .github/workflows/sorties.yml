@@ -1,0 +1,34 @@
+name: Sorties de la semaine
+
+on:
+  schedule:
+    - cron: '0 0 * * 1'            # chaque lundi à 00h00
+      timezone: 'Europe/Brussels'  # heure belge, été comme hiver
+  workflow_dispatch:               # bouton pour lancer à la main
+
+permissions:
+  contents: write
+
+concurrency: sorties
+
+jobs:
+  publier:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install --quiet pillow certifi
+      - name: Rassembler les sorties (deux essais)
+        run: python relais.py --publier sorties.json || (sleep 60 && python relais.py --publier sorties.json)
+      - name: Publier
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add sorties.json
+          git commit -m "Sorties du $(TZ=Europe/Brussels date +%d/%m/%Y)" || exit 0
+          git push
+      - name: Rafraîchir la copie lue par la télé
+        run: curl -s "https://purge.jsdelivr.net/gh/${{ github.repository }}@main/sorties.json" || true

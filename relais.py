@@ -447,7 +447,14 @@ def construire(chaines):
         b = par.get(cle(x['t']))
         if b:
             x['yt'], x['zv'] = b['yt'], b['z']
-    d = {'maj': int(time.time()), 'blocs': blocs, 'erreurs': erreurs, 'chaines': chaines}
+    try:  # noms français et couleurs des équipes, pour la télé qui lit les scores toute seule
+        if len(memo.get('couleurs', {})) < 100:
+            with ThreadPoolExecutor(4) as p:
+                list(p.map(equipes, LIGUES))
+    except Exception as e:
+        print('  équipes', repr(e)[:80])
+    foot = {'noms': NOMS_FR, 'compet': COMPET, 'couleurs': memo.get('couleurs') or (ancien.get('foot') or {}).get('couleurs') or {}}
+    d = {'maj': int(time.time()), 'blocs': blocs, 'erreurs': erreurs, 'chaines': chaines, 'foot': foot}
     ecrire(FICHIER, d)
     ecrire(MEMO, memo)
     print('Données prêtes en %.1f s, sources en panne : %s' % (time.time() - t0, erreurs or 'aucune'))
@@ -657,11 +664,14 @@ def liste(q, k, motif, maxi):
     return l
 
 
+DOSSIER = os.path.abspath(sys.argv[2]) if len(sys.argv) > 2 and os.path.isdir(sys.argv[2]) else ICI  # essai d'une autre version
+
+
 class H(SimpleHTTPRequestHandler):
     protocol_version = 'HTTP/1.1'
 
     def __init__(self, *a, **k):
-        super().__init__(*a, directory=ICI, **k)
+        super().__init__(*a, directory=DOSSIER, **k)
 
     def log_message(self, f, *a):
         if '/api/' in self.path:
@@ -725,6 +735,16 @@ class H(SimpleHTTPRequestHandler):
                 return self.json({'equipes': equipes(q['l'])})
             if u.path == '/api/matchs':
                 return self.json({'matchs': matchs(liste(q, 'e', r'\d{1,8}', 6))})
+            if u.path == '/api/brut':  # essai de la version télé sur le PC : seulement les sources connues
+                c = urllib.parse.urlparse(q.get('u', ''))
+                if c.scheme != 'https' or c.hostname not in ('www.youtube.com', 'decapi.me', 'site.api.espn.com', 'api.open-meteo.com', 'cdn.jsdelivr.net', 'www.netflix.com'):
+                    raise ValueError('source inconnue')
+                b = lire_netflix(c.path).encode() if c.hostname == 'www.netflix.com' else lire(q['u'])
+                self.send_response(200)
+                self.send_header('Content-Type', 'text/plain; charset=utf-8')
+                self.send_header('Content-Length', str(len(b)))
+                self.end_headers()
+                return self.wfile.write(b)
             if u.path == '/api/photos':
                 return self.json({'photos': sorted(f for f in os.listdir(PHOTOS) if f.lower().endswith(('.jpg', '.jpeg', '.png', '.webp')))})
             if u.path == '/api/extrait':
